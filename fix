@@ -1,0 +1,484 @@
+#!/bin/bash
+set -e
+
+# base path
+BASE=~/domains/moritotabi.com/public_html/cosmos
+
+echo "[+] Removing old project files for a clean slate..."
+rm -rf "$BASE"/{public,src,config,data,bin,vendor,composer.json,composer.lock,products.sqlite,.htaccess}
+
+echo "[+] Creating project directories..."
+mkdir -p "$BASE"/{src/{Controllers,Services,Database,Utils},config,data/{cache/images,sqlite},bin}
+
+cd "$BASE"
+
+echo "[+] Writing the composer.json file with all required keys..."
+cat > composer.json <<'EOF'
+{
+    "name": "moritotabi/cosmos-api",
+    "description": "A RESTful API for Shopify products.",
+    "type": "project",
+    "require": {
+        "slim/slim": "^4.15",
+        "nyholm/psr7": "^1.8",
+        "nyholm/psr7-server": "^1.1",
+        "guzzlehttp/guzzle": "^7.10",
+        "ext-pdo_sqlite": "*"
+    },
+    "autoload": {
+        "psr-4": {
+            "App\\": "src/"
+        }
+    }
+}
+EOF
+
+echo "[+] Installing Composer dependencies..."
+composer install --no-interaction
+
+echo "[+] Rebuilding Composer's autoloader..."
+composer dump-autoload -o
+
+echo "[+] Writing core project files to the simplified structure..."
+
+# config/app.php
+cat > config/app.php <<'EOF'
+<?php
+// config/app.php
+return [
+    'db_file' => __DIR__ . '/data/sqlite/products.sqlite',
+    'image_cache_dir' => __DIR__ . '/data/cache/images/',
+];
+EOF
+
+# .htaccess for the root of the API
+cat > .htaccess <<'EOF'
+<IfModule mod_rewrite.c>
+    RewriteEngine On
+    RewriteCond %{REQUEST_FILENAME} !-f
+    RewriteCond %{REQUEST_FILENAME} !-d
+    RewriteRule ^ index.php [QSA,L]
+</IfModule>
+EOF
+
+# index.php
+cat > index.php <<'EOF'
+<?php
+// index.php
+require __DIR__ . '/vendor/autoload.php';
+
+use Slim\Factory\AppFactory;
+use App\Controllers\ApiController;
+use App\Services\ImageProxy;
+
+$config = require __DIR__ . '/config/app.php';
+
+$app = AppFactory::create();
+$app->setBasePath('/cosmos');
+$app->addRoutingMiddleware();
+$app->addErrorMiddleware(true, true, true);
+
+$api = new ApiController($config['db_file']);
+$imageProxy = new ImageProxy($config);
+
+$app->group('/products', function (\Slim\Routing\RouteCollectorProxy $group) use ($api) {
+    $group->get('', [$api, 'getProducts']);
+    $group->get('/search', [$api, 'searchProducts']);
+    $group->get('/{id}', [$api, 'getProduct']);
+});
+
+$app->get('/image-proxy', [$imageProxy, 'output']);
+
+$app->run();
+EOF
+
+# bin/process-products.php
+cat > bin/process-products.php <<'EOF'
+<?php
+// bin/process-products.php
+ini_set('display_errors', 1);
+ini_set('display_startup_errors', 1);
+error_reporting(E_ALL);
+
+require __DIR__ . '/vendor/autoload.php';
+
+use App\Services\ProductProcessor;
+
+$config = require __DIR__ . '/config/app.php';
+
+// Define the Shopify product JSON endpoints here
+$sources = [
+    [
+        'domain' => 'pura',
+        'url' => 'https://pura.com/products.json'
+    ],
+    [
+        'domain' => 'beingshipped', 
+        'url' => 'https://beingshipped.com/products.json'
+    ]
+    // Add more sources as needed
+];
+
+try {
+    $processor = new ProductProcessor($sources, $config);
+    $result = $processor->process();
+
+    echo "\n=== Processing Complete ===\n";
+    echo "Total products: " . $result['total_products'] . "\n";
+    echo "Domains: " . implode(', ', $result['domains']) . "\n";
+    echo "Product types: " . count($result['product_types']) . "\n";
+} catch (\Exception $e) {
+    echo "Error: " . $e->getMessage() . "\n";
+    exit(1);
+}
+EOF
+
+# src/Controllers/ApiController.php
+cat > src/Controllers/ApiController.php <<'EOF'
+<?php
+// src/Controllers/ApiController.php
+namespace App\Controllers;
+
+use Psr\Http\Message\ServerRequestInterface as Request;
+use Slim\Psr7\Response;
+use App\Utils\MsgPackResponse;
+use PDO;
+
+class ApiController {
+    private PDO $db;
+
+    public function __construct(string $dbFile) {
+        $this->db = new PDO("sqlite:" . $dbFile);
+        $this->db->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
+    }
+    
+    private function outputResponse(Response $response, array $data, string $format = 'json'): Response {
+        if ($format === 'msgpack') {
+            if (!extension_loaded('msgpack')) {
+                throw new \Exception("MsgPack extension not enabled.");
+            }
+            return MsgPackResponse::withMsgPack($response, $data);
+        } else {
+            $response->getBody()->write(json_encode($data, JSON_PRETTY_PRINT));
+            return $response->withHeader('Content-Type', 'application/json');
+        }
+    }
+
+    public function getProducts(Request $request, Response $response): Response {
+        $params = $request->getQueryParams();
+        $page = max(1, (int)($params['page'] ?? 1));
+        $limit = min(100, max(1, (int)($params['limit'] ?? 50)));
+        $format = $params['format'] ?? 'json';
+
+        $totalStmt = $this->db->query("SELECT COUNT(*) FROM products");
+        $total = $totalStmt->fetchColumn();
+
+        $offset = ($page - 1) * $limit;
+        $stmt = $this->db->prepare("SELECT * FROM products LIMIT :limit OFFSET :offset");
+        $stmt->bindValue(':limit', $limit, PDO::PARAM_INT);
+        $stmt->bindValue(':offset', $offset, PDO::PARAM_INT);
+        $stmt->execute();
+        $products = $stmt->fetchAll(PDO::FETCH_ASSOC);
+
+        $data = [
+            'products' => $products,
+            'pagination' => [
+                'total_products' => $total,
+                'page' => $page,
+                'limit' => $limit,
+                'total_pages' => ceil($total / $limit)
+            ]
+        ];
+        
+        return $this->outputResponse($response, $data, $format);
+    }
+
+    public function searchProducts(Request $request, Response $response): Response {
+        $params = $request->getQueryParams();
+        $query = $params['q'] ?? '';
+        $format = $params['format'] ?? 'json';
+
+        $stmt = $this->db->prepare("SELECT * FROM products_fts WHERE products_fts MATCH :query");
+        $stmt->bindValue(':query', $query);
+        $stmt->execute();
+        $products = $stmt->fetchAll(PDO::FETCH_ASSOC);
+
+        $data = ['products' => $products];
+        return $this->outputResponse($response, $data, $format);
+    }
+
+    public function getProduct(Request $request, Response $response, array $args): Response {
+        $id = (int)$args['id'];
+        $params = $request->getQueryParams();
+        $format = $params['format'] ?? 'json';
+
+        $stmt = $this->db->prepare("SELECT * FROM products WHERE id = :id");
+        $stmt->bindValue(':id', $id, PDO::PARAM_INT);
+        $stmt->execute();
+        $product = $stmt->fetch(PDO::FETCH_ASSOC);
+
+        if (!$product) {
+            $response = $response->withStatus(404);
+            $response->getBody()->write(json_encode(['error' => 'Product not found']));
+            return $response->withHeader('Content-Type', 'application/json');
+        }
+
+        return $this->outputResponse($response, ['product' => $product], $format);
+    }
+}
+EOF
+
+# src/Services/ProductProcessor.php
+cat > src/Services/ProductProcessor.php <<'EOF'
+<?php
+// src/Services/ProductProcessor.php
+namespace App\Services;
+
+use GuzzleHttp\Client;
+use PDO;
+
+class ProductProcessor {
+    private PDO $db;
+    private array $sources;
+    private Client $httpClient;
+
+    public function __construct(array $sources, array $config) {
+        $this->sources = $sources;
+        $this->httpClient = new Client();
+        $this->setupDatabase($config['db_file']);
+    }
+
+    private function setupDatabase(string $dbFile): void {
+        $dbDir = dirname($dbFile);
+        if (!is_dir($dbDir)) {
+            mkdir($dbDir, 0755, true);
+        }
+        $this->db = new PDO("sqlite:" . $dbFile);
+        $this->db->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
+
+        $this->db->exec("DROP TABLE IF EXISTS products");
+        $this->db->exec("
+            CREATE TABLE products (
+                id INTEGER PRIMARY KEY,
+                title TEXT,
+                body_html TEXT,
+                vendor TEXT,
+                product_type TEXT,
+                created_at TEXT,
+                updated_at TEXT,
+                published_at TEXT,
+                source_domain TEXT,
+                source_url TEXT
+            )
+        ");
+        $this->db->exec("
+            CREATE VIRTUAL TABLE products_fts USING fts5(
+                title, 
+                body_html,
+                product_type,
+                content='products'
+            )
+        ");
+    }
+
+    private function fetchProducts(string $url): array {
+        echo "Fetching products from: {$url}\n";
+        try {
+            $response = $this->httpClient->get($url, ['verify' => false]);
+            $productsJson = (string) $response->getBody();
+            $data = json_decode($productsJson, true);
+            return $data['products'] ?? [];
+        } catch (\Exception $e) {
+            echo "Error fetching products from {$url}: " . $e->getMessage() . "\n";
+            return [];
+        }
+    }
+
+    private function insertProduct(array $product): void {
+        $stmt = $this->db->prepare("
+            INSERT OR REPLACE INTO products (
+                id, title, body_html, vendor, product_type, created_at, updated_at, published_at, source_domain, source_url
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ");
+        $stmt->execute([
+            $product['id'],
+            $product['title'],
+            $product['body_html'],
+            $product['vendor'],
+            $product['product_type'],
+            $product['created_at'],
+            $product['updated_at'],
+            $product['published_at'],
+            $product['source_domain'],
+            $product['source_url']
+        ]);
+        
+        $ftsStmt = $this->db->prepare("
+            INSERT INTO products_fts (
+                rowid, title, body_html, product_type
+            ) VALUES (?, ?, ?, ?)
+        ");
+        $ftsStmt->execute([
+            $product['id'],
+            $product['title'],
+            $product['body_html'],
+            $product['product_type']
+        ]);
+    }
+
+    public function process(): array {
+        $allProducts = [];
+        $domains = [];
+        $productTypes = [];
+        
+        $this->db->beginTransaction();
+
+        try {
+            foreach ($this->sources as $source) {
+                $domain = $source['domain'];
+                $domains[] = $domain;
+                $products = $this->fetchProducts($source['url']);
+                
+                if (!$products) {
+                    continue;
+                }
+
+                foreach ($products as &$product) {
+                    $product['source_domain'] = $domain;
+                    $product['source_url'] = $source['url'];
+                    $this->insertProduct($product);
+                    $allProducts[] = $product;
+                    if (!in_array($product['product_type'], $productTypes)) {
+                        $productTypes[] = $product['product_type'];
+                    }
+                }
+            }
+            $this->db->commit();
+        } catch (\Exception $e) {
+            $this->db->rollBack();
+            throw $e;
+        }
+
+        return [
+            'total_products' => count($allProducts),
+            'domains' => $domains,
+            'product_types' => $productTypes
+        ];
+    }
+}
+EOF
+
+# src/Services/ImageProxy.php
+cat > src/Services/ImageProxy.php <<'EOF'
+<?php
+// src/Services/ImageProxy.php
+namespace App\Services;
+
+use GuzzleHttp\Client;
+use GuzzleHttp\Exception\RequestException;
+
+class ImageProxy {
+    private string $cacheDir;
+    private int $cacheHours = 24;
+    private int $maxFileSize = 10 * 1024 * 1024; // 10MB
+    private Client $httpClient;
+    private array $allowedDomains = [
+        'cdn.shopify.com',
+        'shopify.com',
+        'cdn.moritotabi.com'
+    ];
+
+    public function __construct(array $config) {
+        $this->cacheDir = $config['image_cache_dir'];
+        $this->httpClient = new Client();
+        if (!is_dir($this->cacheDir)) {
+            mkdir($this->cacheDir, 0755, true);
+        }
+    }
+
+    public function output($url): void {
+        if (!$url) {
+            http_response_code(400);
+            echo "Missing url";
+            return;
+        }
+
+        $parsedUrl = parse_url($url);
+        if (!isset($parsedUrl['host']) || !in_array($parsedUrl['host'], $this->allowedDomains)) {
+            http_response_code(400);
+            echo "Invalid image domain.";
+            return;
+        }
+
+        $hash = md5($url);
+        $cacheFile = $this->cacheDir . '/' . $hash;
+
+        if (file_exists($cacheFile) && (time() - filemtime($cacheFile)) < ($this->cacheHours * 3600)) {
+            $this->serveCachedImage($cacheFile);
+            return;
+        }
+
+        $this->fetchAndCacheImage($url, $cacheFile);
+    }
+
+    private function serveCachedImage(string $cacheFile): void {
+        $mime = mime_content_type($cacheFile);
+        header("Content-Type: $mime");
+        readfile($cacheFile);
+    }
+
+    private function fetchAndCacheImage(string $url, string $cacheFile): void {
+        try {
+            $response = $this->httpClient->get($url, [
+                'verify' => false,
+                'sink' => $cacheFile,
+                'timeout' => 10,
+                'on_headers' => function (\GuzzleHttp\Psr7\Response $response) {
+                    $contentType = $response->getHeaderLine('Content-Type');
+                    $contentLength = $response->getHeaderLine('Content-Length');
+                    
+                    if ($contentLength > $this->maxFileSize) {
+                        throw new \Exception("File too large.");
+                    }
+                }
+            ]);
+            $this->serveCachedImage($cacheFile);
+        } catch (RequestException $e) {
+            http_response_code(404);
+            echo "Image not found or could not be fetched: " . $e->getMessage();
+        } catch (\Exception $e) {
+            @unlink($cacheFile);
+            http_response_code(400);
+            echo "Error fetching image: " . $e->getMessage();
+        }
+    }
+}
+EOF
+
+# src/Utils/MsgPackResponse.php
+cat > src/Utils/MsgPackResponse.php <<'EOF'
+<?php
+// src/Utils/MsgPackResponse.php
+namespace App\Utils;
+
+use Psr\Http\Message\ResponseInterface as Response;
+
+class MsgPackResponse {
+    public static function withMsgPack(Response $response, array $data): Response {
+        if (!extension_loaded('msgpack')) {
+            throw new \Exception("MsgPack extension not enabled.");
+        }
+        $response->getBody()->write(msgpack_pack($data));
+        return $response->withHeader('Content-Type', 'application/x-msgpack');
+    }
+}
+EOF
+
+# --- Set Permissions ---
+echo "[+] Setting file and directory permissions..."
+find . -type d -exec chmod 755 {} \;
+find . -type f -exec chmod 644 {} \;
+chmod 755 bin/*
+echo "Permissions set successfully."
+
+echo "[+] Setup is complete! Please run 'php bin/process-products.php' to fetch and process products and populate the database."
