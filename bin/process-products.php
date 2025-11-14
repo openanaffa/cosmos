@@ -1,155 +1,33 @@
 <?php
+// process-products.php
 ini_set('display_errors', 1);
 ini_set('display_startup_errors', 1);
 error_reporting(E_ALL);
+
 require __DIR__ . '/../vendor/autoload.php';
+
 use App\Services\ProductProcessor;
+use PDO;
+
 $config = require __DIR__ . '/../config/app.php';
-$sources = [
-    ['domain' => 'alpha', 'url' => 'https://aeoutdoorpower.com/products.json'],
-    ['domain' => 'beta', 'url' => 'https://www.greenworkstools.com/products.json'],
-    ['domain' => 'gamma', 'url' => 'https://www.wellbots.com/products.json'],
-    ['domain' => 'delta', 'url' => 'https://powerplusparts.com/products.json'],
-    ['domain' => 'epsilon', 'url' => 'https://apluslift.com/products.json'],
-    ['domain' => 'zeta', 'url' => 'https://www.tecisoft.com/products.json'],
-    ['domain' => 'eta', 'url' => 'https://maingear.com/products.json'],
-    ['domain' => 'theta', 'url' => 'https://www.beingshipped.com/products.json'],
-    ['domain' => 'iota', 'url' => 'https://mrosupreme.com/products.json'],
-    ['domain' => 'kappa', 'url' => 'https://fromrebel.com/products.json'],
-    ['domain' => 'lambda', 'url' => 'https://ipowerresale.com/products.json'],
-    ['domain' => 'mu', 'url' => 'https://homeoutletdirect.com/products.json'],
-    ['domain' => 'nu', 'url' => 'https://www.premiumhomesource.com/products.json'],
-    ['domain' => 'xi', 'url' => 'https://monumentgrills.com/products.json'],
-    ['domain' => 'omicron', 'url' => 'https://nordicasauna.com/products.json'],
-    ['domain' => 'pi', 'url' => 'https://www.incycle.com/products.json'],
-    ['domain' => 'rho', 'url' => 'https://www.voromotors.com/products.json'],
-    ['domain' => 'sigma', 'url' => 'https://www.aventon.com/products.json'],
-    ['domain' => 'tau', 'url' => 'https://procam.com/products.json'],
-    ['domain' => 'upsilon', 'url' => 'https://thepixelhub.com/products.json'],
-    ['domain' => 'phi', 'url' => 'https://avcstore.com/products.json'],
-    ['domain' => 'chi', 'url' => 'https://www.pictureline.com/products.json'],
-    ['domain' => 'psi', 'url' => 'https://www.dronenerds.com/products.json'],
-    ['domain' => 'omega', 'url' => 'https://www.leadlifehealth.com/products.json'],
-    ['domain' => 'alpha2', 'url' => 'https://www.dscbalances.com/products.json'],
-    ['domain' => 'beta2', 'url' => 'https://www.speediance.com/products.json'],
-    ['domain' => 'gamma2', 'url' => 'https://www.majorfitness.com/products.json'],
-    ['domain' => 'delta2', 'url' => 'https://www.minibeastofficial.com/products.json'],
-    ['domain' => 'epsilon2', 'url' => 'https://enforcerecords.com/products.json'],
-    ['domain' => 'zeta2', 'url' => 'https://www.shopitree.com/products.json'],
-    ['domain' => 'eta2', 'url' => 'https://alternativebrewing.com.au/products.json'],
-    ['domain' => 'theta2', 'url' => 'https://majestycoffee.com/products.json'],
-    ['domain' => 'iota2', 'url' => 'https://coffeewarehouse.ca/products.json'],
-    ['domain' => 'kappa2', 'url' => 'https://clivecoffee.com/products.json'],
-    ['domain' => 'lambda2', 'url' => 'https://www.kitchen-universe.com/products.json'],
-    ['domain' => 'mu2', 'url' => 'https://www.creategoodsinks.com/products.json'],
-    ['domain' => 'nu2', 'url' => 'https://www.spryinterior.com/products.json'],
-    ['domain' => 'xi2', 'url' => 'https://valarflower.com/products.json'],
-    ['domain' => 'omicron2', 'url' => 'https://chairsthatgive.com/products.json'],
-    ['domain' => 'pi2', 'url' => 'https://ovationspas.com/products.json'],
-    ['domain' => 'rho2', 'url' => 'https://beautyequipstore.com/products.json'],
-    ['domain' => 'sigma2', 'url' => 'https://purespadirect.com/products.json'],
-    ['domain' => 'tau2', 'url' => 'https://www.shopsaloncity.com/products.json'],
-    ['domain' => 'upsilon2', 'url' => 'https://www.scissorsandmore.com/products.json'],
-    ['domain' => 'phi2', 'url' => 'https://shop.inbodyusa.com/products.json'],
-    ['domain' => 'chi2', 'url' => 'https://american-hospitalsupply.com/products.json'],
-    ['domain' => 'psi2', 'url' => 'https://www.recoveryforathletes.com/products.json'],
-    ['domain' => 'omega2', 'url' => 'https://www.domioutdoorliving.com/products.json'],
-    ['domain' => 'alpha3', 'url' => 'https://pergoluxshop.com/products.json'],
-    ['domain' => 'beta3', 'url' => 'https://www.bonpergola.com/products.json'],
-    ['domain' => 'gamma3', 'url' => 'https://solbreeze.com/products.json'],
-    ['domain' => 'delta3', 'url' => 'https://waterworks-pools.com/products.json'],
-    ['domain' => 'epsilon3', 'url' => 'https://www.vitafilters.com/products.json'],
-    ['domain' => 'zeta3', 'url' => 'https://vminnovations.com/products.json'],
-    ['domain' => 'eta3', 'url' => 'https://benchmarktooling.com/products.json'],
-    ['domain' => 'theta3', 'url' => 'https://apextoolandsupply.com/products.json'],
-    ['domain' => 'iota3', 'url' => 'https://solutionsindustrielleshb.com/products.json'],
-    ['domain' => 'kappa3', 'url' => 'https://indtoolandsupply.com/products.json'],
-    ['domain' => 'lambda3', 'url' => 'https://www.contractortool.com/products.json'],
-    ['domain' => 'mu3', 'url' => 'https://jetsurfusa.com/products.json'],
-    ['domain' => 'nu3', 'url' => 'https://lacedup.com/products.json'],
-    ['domain' => 'xi3', 'url' => 'https://helpresale.com/products.json'],
-    ['domain' => 'omicron3', 'url' => 'https://28goods.com/products.json'],
-    ['domain' => 'pi3', 'url' => 'https://jvmotorsports.net/products.json'],
-    ['domain' => 'rho3', 'url' => 'https://www.oldbonesco.com/products.json'],
-    ['domain' => 'sigma3', 'url' => 'https://colemanquartz.com/products.json'],
-    ['domain' => 'tau3', 'url' => 'https://www.distinctioncrystalsandfossils.com/products.json'],
-    ['domain' => 'upsilon3', 'url' => 'https://crafthomedecor.com/products.json'],
-    ['domain' => 'phi3', 'url' => 'https://us.roborock.com/products.json'],
-    ['domain' => 'chi3', 'url' => 'https://shop.truckmountforums.com/products.json'],
-    ['domain' => 'psi3', 'url' => 'https://equip2clean.co.uk/products.json'],
-    ['domain' => 'omega3', 'url' => 'https://www.cleanfreak.com/products.json'],
-    ['domain' => 'alpha4', 'url' => 'https://www.livfitup.com/products.json'],
-    ['domain' => 'beta4', 'url' => 'https://www.gameandsportworld.com/products.json'],
-    ['domain' => 'gamma4', 'url' => 'https://luminousbearshop.com/products.json'],
-    ['domain' => 'delta4', 'url' => 'https://www.rafaelinteriors.com/products.json'],
-    ['domain' => 'epsilon4', 'url' => 'https://lvfurniturecollection.com/products.json'],
-    ['domain' => 'zeta4', 'url' => 'https://expandfurniture.com/products.json'],
-    ['domain' => 'eta4', 'url' => 'https://fudebeauty.com/products.json'],
-    ['domain' => 'theta4', 'url' => 'https://www.arialamps.com/products.json'],
-    ['domain' => 'iota4', 'url' => 'https://tacomabeast.com/products.json'],
-    ['domain' => 'kappa4', 'url' => 'https://purauto.myshopify.com/products.json'],
-    ['domain' => 'lambda4', 'url' => 'https://midcenturymobler.com/products.json'],
-    ['domain' => 'mu4', 'url' => 'https://www.2modern.com/products.json'],
-    ['domain' => 'nu4', 'url' => 'https://www.battenhome.co/products.json'],
-    ['domain' => 'xi4', 'url' => 'https://expercom.com/products.json'],
-    ['domain' => 'omicron4', 'url' => 'https://en.movilstore.com/products.json'],
-    ['domain' => 'pi4', 'url' => 'https://buy.itsworthmore.com/products.json'],
-    ['domain' => 'rho4', 'url' => 'https://usasportsoutlet.com/products.json'],
-    ['domain' => 'sigma4', 'url' => 'https://outdoorsmans.com/products.json'],
-    ['domain' => 'tau4', 'url' => 'https://www.1shotgear.com/products.json'],
-    ['domain' => 'upsilon4', 'url' => 'https://www.clunycountrystore.co.uk/products.json'],
-    ['domain' => 'phi4', 'url' => 'https://startfitness.co.uk/products.json'],
-    ['domain' => 'chi4', 'url' => 'https://www.pilotmall.com/products.json'],
-    ['domain' => 'psi4', 'url' => 'https://sarahlayton.co.uk/products.json'],
-    ['domain' => 'omega4', 'url' => 'https://www.lunafurn.com/products.json'],
-    ['domain' => 'alpha5', 'url' => 'https://ornatehome.com/products.json'],
-    ['domain' => 'beta5', 'url' => 'https://dkresale.myshopify.com/products.json'],
-    ['domain' => 'gamma5', 'url' => 'https://www.leafyloom.org/products.json'],
-    ['domain' => 'delta5', 'url' => 'https://v-dubfurniture.com/products.json'],
-    ['domain' => 'epsilon5', 'url' => 'https://belfurniture.com/products.json'],
-    ['domain' => 'zeta5', 'url' => 'https://dinettesplusfurnitureny.com/products.json'],
-    ['domain' => 'eta5', 'url' => 'https://winderfurniture.com/products.json'],
-    ['domain' => 'theta5', 'url' => 'https://tastydecor.com/products.json'],
-    ['domain' => 'iota5', 'url' => 'https://tbboutique.com/products.json'],
-    ['domain' => 'kappa5', 'url' => 'https://candidehome.com/products.json'],
-    ['domain' => 'lambda5', 'url' => 'https://donbrownbusparts.com/products.json'],
-    ['domain' => 'mu5', 'url' => 'https://homeplacestore.com/products.json'],
-    ['domain' => 'nu5', 'url' => 'https://toctocliving.com/products.json'],
-    ['domain' => 'xi5', 'url' => 'https://villohome.com/products.json'],
-    ['domain' => 'omicron5', 'url' => 'https://backyardoas.com/products.json'],
-    ['domain' => 'pi5', 'url' => 'https://homesteadsupplier.com/products.json'],
-    ['domain' => 'rho5', 'url' => 'https://freedomroom.com/products.json'],
-    ['domain' => 'sigma5', 'url' => 'https://backyardprovider.com/products.json'],
-    ['domain' => 'tau5', 'url' => 'https://heavyliftdirect.com/products.json'],
-    ['domain' => 'upsilon5', 'url' => 'https://calcodiesel.com/products.json'],
-    ['domain' => 'phi5', 'url' => 'https://saksby.com/products.json'],
-    ['domain' => 'chi5', 'url' => 'https://www.agtequipment.com/products.json'],
-    ['domain' => 'psi5', 'url' => 'https://prographicsdecals.com/products.json'],
-    ['domain' => 'omega5', 'url' => 'https://souvela.com/products.json'],
-    ['domain' => 'alpha6', 'url' => 'https://heavydutyrc.com/products.json'],
-    ['domain' => 'beta6', 'url' => 'https://palletforks.com/products.json'],
-    ['domain' => 'gamma6', 'url' => 'https://hydraulic-hobbies.com/products.json'],
-    ['domain' => 'delta6', 'url' => 'https://snphomeandgarden.com/products.json'],
-    ['domain' => 'epsilon6', 'url' => 'https://summitprestige.com/products.json'],
-    ['domain' => 'zeta6', 'url' => 'https://rippingitoutdoors.com/products.json'],
-    ['domain' => 'eta6', 'url' => 'https://www.cheryindustrial.com/products.json'],
-    ['domain' => 'theta6', 'url' => 'https://gobekusa.com/products.json'],
-    ['domain' => 'iota6', 'url' => 'https://retrosmarket.com/products.json'],
-    ['domain' => 'kappa6', 'url' => 'https://trailgridpro.com/products.json'],
-    ['domain' => 'lambda6', 'url' => 'https://www.getodayuk.co.uk/products.json'],
-    ['domain' => 'mu6', 'url' => 'https://www.mykitsch.com/products.json'],
-    ['domain' => 'nu6', 'url' => 'https://www.melindamaria.com/products.json'],
-    ['domain' => 'xi6', 'url' => 'https://www.theguushop.com/products.json'],
-    ['domain' => 'omicron6', 'url' => 'https://www.gld.com/products.json'],
-    ['domain' => 'pi6', 'url' => 'https://ringconcierge.com/products.json']
-];
+
+// Define the path to your locally saved products.json file
+$jsonFilePath = __DIR__ . '/../data/products.json'; 
+
+// IMPORTANT: Ensure your products.json is saved in the /cosmos/data/ directory, 
+// or update the path above to point to the correct location.
+
 try {
-    $processor = new ProductProcessor($sources, $config);
+    // Pass the file path to the processor instead of the array of endpoints
+    $processor = new ProductProcessor($jsonFilePath, $config); 
     $result = $processor->process();
+
     echo "\n=== Processing Complete ===\n";
     echo "Total products: " . $result['total_products'] . "\n";
-    echo "Domains: " . implode(', ', $result['domains']) . "\n";
+    echo "Domains Processed (from file data): " . implode(', ', $result['domains']) . "\n";
     echo "Product types: " . count($result['product_types']) . "\n";
+    
+    // Query the database to get the counts for each product type
     $db = new PDO("sqlite:" . $config['db_file']);
     $stmt = $db->query("SELECT product_type, COUNT(*) as count FROM products GROUP BY product_type");
     $productTypes = $stmt->fetchAll(PDO::FETCH_ASSOC);
